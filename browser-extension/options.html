@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>URLSense settings</title>
+  <style>
+    :root { --bg:#f6f6f4; --card:#fff; --text:#1d1d1b; --muted:#66655f; --line:#deddd8; --ok:#1f7a4d; --bad:#b3261e; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#1b1b1a; --card:#242423; --text:#ecebe6; --muted:#a3a29c; --line:#3a3a38; --ok:#5cc493; --bad:#ff8a80; }
+    }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:24px 16px; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, sans-serif; }
+    main { max-width:560px; margin:0 auto; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:28px; }
+    h1 { font-size:24px; margin:0 0 8px; }
+    h2 { font-size:15px; margin:20px 0 6px; }
+    p { margin:0 0 12px; }
+    ol { margin:0 0 14px; padding-left:22px; }
+    .muted { color:var(--muted); font-size:13px; }
+    label { display:block; font-weight:600; margin:16px 0 4px; }
+    input[type=password], input[type=text] { width:100%; font:inherit; padding:8px 10px; border-radius:8px;
+      border:1px solid var(--line); background:var(--bg); color:var(--text); }
+    .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:18px; }
+    button, a.btn { font:inherit; padding:8px 16px; border-radius:8px; border:1px solid var(--line); background:var(--card);
+      color:var(--text); cursor:pointer; text-decoration:none; display:inline-block; }
+    button.primary { background:var(--text); color:var(--card); border-color:var(--text); }
+    button:disabled { opacity:.6; cursor:default; }
+    #status { min-height:1.5em; margin-top:14px; }
+    #status.ok { color:var(--ok); } #status.bad { color:var(--bad); }
+    details { margin-top:20px; }
+    summary { cursor:pointer; color:var(--muted); }
+    [hidden] { display:none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>URLSense settings</h1>
+    <p id="intro">URLSense needs a free Groq API key to judge links.</p>
+
+    <h2>How to get a free Groq key</h2>
+    <ol>
+      <li>Go to <b>console.groq.com/keys</b> and sign up or log in. It's free.</li>
+      <li>Click <b>Create API Key</b> and give it any name, like URLSense.</li>
+      <li>Copy the key. It starts with <code>gsk_</code> and Groq only shows it once.</li>
+      <li>Paste it in the box below.</li>
+    </ol>
+    <a class="btn" href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Open the Groq keys page</a>
+
+    <label for="groq">Groq API key (required)</label>
+    <input id="groq" type="password" autocomplete="off" spellcheck="false">
+    <div id="groqHint" class="muted"></div>
+
+    <label for="urlscan">urlscan.io API key (optional)</label>
+    <input id="urlscan" type="password" autocomplete="off" spellcheck="false">
+    <div id="urlscanHint" class="muted">Only used for the last, optional scan when a link is still unsure.</div>
+
+    <label class="muted" style="font-weight:normal;margin-top:12px"><input id="show" type="checkbox"> Show keys</label>
+
+    <details>
+      <summary>Advanced</summary>
+      <label for="model">Groq model</label>
+      <input id="model" type="text" autocomplete="off" spellcheck="false">
+      <div class="muted">Leave empty to use the default. Change it if Groq retires the default model.</div>
+    </details>
+
+    <div id="status" role="status"></div>
+    <p class="muted">Keys are stored only in this browser, on this computer, and are sent only to Groq and urlscan.io.</p>
+    <div class="row">
+      <button id="save" class="primary">Save</button>
+    </div>
+  </main>
+  <script src="config.js"></script>
+  <script src="pipeline.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

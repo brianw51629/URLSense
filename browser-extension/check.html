@@ -37,14 +37,17 @@
     <p id="url"></p>
     <h1 id="verdict">Checking…</h1>
     <p id="confidence"></p>
-    <p id="details">If URLSense needs to ask you something, its window will pop up.</p>
+    <p id="details"></p>
+    <div class="actions" id="choices"></div>
     <div class="actions">
+      <button id="settings" hidden>Open settings</button>
       <button id="back" class="primary" hidden>Go back</button>
       <button id="retry" hidden>Try again</button>
       <button id="proceed" class="quiet" hidden>Open anyway</button>
     </div>
   </main>
   <script src="config.js"></script>
+  <script src="pipeline.js"></script>
   <script src="check.js"></script>
 </body>
 </html>

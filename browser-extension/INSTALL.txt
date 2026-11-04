@@ -1,0 +1,12 @@
+URLSense: install (about 2 minutes)
+
+1. Unzip URLSense-extension.zip. You get a folder called URLSense.
+   Put it somewhere permanent (Documents is fine). Chrome reads it from there, so don't delete it later.
+2. In Chrome, open chrome://extensions
+3. Turn on "Developer mode" (top right).
+4. Click "Load unpacked" and pick the URLSense folder (the one with manifest.json inside).
+5. A settings page opens. Follow the steps on it to get a free Groq key, paste it, click Save.
+   That's it. No app to run.
+
+Later: click the URLSense icon in Chrome's toolbar (puzzle piece menu -> pin it) to change your keys.
+If you update the files, click the refresh arrow on the URLSense card in chrome://extensions.

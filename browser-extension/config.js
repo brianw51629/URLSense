@@ -1,7 +1,11 @@
 // Shared settings for the background worker and the check page.
 const URLSENSE = {
-  // Must match LISTENER_PORT in the Java app's config.properties (default 47615).
-  PORT: 47615,
+  // Groq (the AI that reads each link). The key itself is typed into the settings page.
+  GROQ_BASE_URL: "https://api.groq.com/openai/v1",
+  GROQ_MODEL: "openai/gpt-oss-120b",
+
+  // A domain registered less than this many days ago counts as "newly registered".
+  NEW_DOMAIN_DAYS: 30,
 
   // Pages on these hosts (and their subdomains) load without a check. Keep it short:
   // www.google.com is here so typing a search doesn't trigger a check. Don't add plain

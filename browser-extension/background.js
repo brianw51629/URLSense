@@ -29,7 +29,12 @@ async function installGuardRule() {
     }]
   });
 }
-chrome.runtime.onInstalled.addListener(installGuardRule);
+chrome.runtime.onInstalled.addListener(details => {
+  installGuardRule();
+  // First install: open the settings page so the user can paste their Groq key right away.
+  if (details.reason === "install") chrome.runtime.openOptionsPage();
+});
+chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.runtime.onStartup.addListener(installGuardRule);
 
 // ---------------------------------------------------------------- one-time passes
