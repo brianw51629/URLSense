@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "URLSense Link Guard",
-  "version": "0.4.0",
+  "version": "0.5.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwIXdIBzZanh9nKpeTGvP94L6hOCbW52U5LLvc2PlsxQbV0HATETkIc3wzr3jtOR7HXPn1kCZzR1nzHdh8zstN8G92XPRiPf45YLqzcXgPcZj2ee3A93AkJgdfy7OvLFfhtmud2xOe2WdDv0NdvILhfG7eUUB7lAcSvDrXIEJQoMHmuM9gBymw4PwtjblWP+UjNwwP67PrK91pE3rLD9WWNKt1qaIWc2pX5H17W9OkoRmemv/WTTa1P5xk2ngrRutTbhrc+QxVwBfww/uUAFokx1dSFkkM9NYO2ULSI7L5v9Cln9zYgr3G0JniUZyGvnIoKZVwwHXaZ9wwvmcJ5bVZQIDAQAB",
   "description": "Holds every page you open until the URLSense app on this computer has checked it.",
   "permissions": [
     "declarativeNetRequest",
