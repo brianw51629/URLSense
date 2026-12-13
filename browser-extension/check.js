@@ -1,6 +1,5 @@
 const $ = id => document.getElementById(id);
 
-// The URL to check, normalized the same way Chrome normalizes it, without any #fragment.
 const target = (() => {
   try {
     const u = new URL(location.hash.slice(1));
@@ -13,10 +12,6 @@ const target = (() => {
 const CACHE_KEY = "safe:" + target;
 const host = target ? new URL(target).hostname : "";
 
-/**
- * True for addresses that are part of logging in: sign-in pages, and the hops back from a
- * sign-in service, which carry one-time codes (?code=…&state=…, SAML responses, tokens).
- */
 function isSignInUrl(href) {
   const u = new URL(href);
   const signInSegment = /^(log-?in|log-?on|sign-?in|sign-?on|sso|saml2?|oauth2?|openid|oidc|auth|authorize|authorization|callback|session|sessions)$/i;
@@ -31,10 +26,26 @@ function show(verdict, heading, details, confidence = "") {
   $("verdict").textContent = heading;
   $("confidence").textContent = confidence;
   $("details").textContent = details;
-  const done = verdict !== "checking";
-  $("back").hidden = !done;
-  $("proceed").hidden = !done || verdict === "blocked";
+  $("choices").replaceChildren();
+  const busy = verdict === "checking";
+  $("back").hidden = busy && !lastCanLeave;
+  $("proceed").hidden = busy || verdict === "blocked" || verdict === "asking";
   $("retry").hidden = verdict !== "error";
+}
+let lastCanLeave = false;
+let running = false;
+
+function ask(heading, details, labels) {
+  show("asking", heading, details);
+  return new Promise(resolve => {
+    labels.forEach((label, i) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      if (i === 0) b.className = "primary";
+      b.addEventListener("click", () => resolve(i));
+      $("choices").append(b);
+    });
+  });
 }
 
 async function proceed() {
@@ -48,72 +59,138 @@ async function proceed() {
 
 async function goBack() {
   if (history.length > 1) { history.back(); return; }
-  const tab = await chrome.tabs.getCurrent();   // nothing to go back to: close the tab instead
+  const tab = await chrome.tabs.getCurrent();
   if (tab) chrome.tabs.remove(tab.id);
 }
 
+function present(r, prefix = "") {
+  const details = prefix + r.reasoning + (r.redFlags ? "\n\n" + r.redFlags : "");
+  const heading = r.verdict === "unsafe" ? "Unsafe" : r.verdict === "safe" ? "Safe" : "Unsure";
+  show(r.verdict, heading, details, r.confidence);
+}
+
+function fail(e, fallback) {
+  const msg = e instanceof Pipeline.UserError ? e.message : "Something went wrong while checking this link.";
+  show("error", "Not checked", (fallback ? fallback + "\n\n" : "") + msg);
+  const needsSettings = e instanceof Pipeline.UserError
+    && ["no-key", "bad-key", "bad-model"].includes(e.kind);
+  $("settings").hidden = !needsSettings;
+  $("retry").hidden = false;
+}
+
 async function check() {
-  show("checking", "Checking…", "If URLSense needs to ask you something, its window will pop up.");
+  if (running) return;
+  running = true;
+  $("settings").hidden = true;
+  try {
+    await run();
+  } finally {
+    running = false;
+  }
+}
+
+async function run() {
+  lastCanLeave = true;
+  show("checking", "Checking…", "The URLSense app is reading the link and looking up how old its domain is. The site itself is not contacted.");
 
   const cached = (await chrome.storage.session.get(CACHE_KEY))[CACHE_KEY];
   if (cached && Date.now() - cached < URLSENSE.SAFE_CACHE_MINUTES * 60_000) return proceed();
 
-  // Logging in: check only the site itself (https://host/), never the sign-in address with its
-  // codes. (Sites that already passed are trusted and never reach this page at all.)
   const signIn = isSignInUrl(target);
   const urlToCheck = signIn ? new URL(target).origin + "/" : target;
+  const prefix = signIn ? "This is a sign-in address, so only the site " + host + " was checked.\n\n" : "";
+
+  let settings;
+  try {
+    settings = await Pipeline.getSettings();
+  } catch (e) {
+    return fail(e);
+  }
+  if (!settings.groqKey) return fail(new Pipeline.UserError("No Groq API key is set yet. Add one in the settings.", "no-key"));
 
   let r;
   try {
-    const resp = await fetch(`http://127.0.0.1:${URLSENSE.PORT}/check`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: urlToCheck })
-    });
-    if (resp.status === 403) throw new Error("URLSense refused the request. Check EXTENSION_ID in config.properties.");
-    if (!resp.ok && resp.status !== 429) throw new Error("URLSense answered with HTTP " + resp.status + ".");
-    r = await resp.json();
+    r = await Pipeline.checkUrl(urlToCheck, settings);
   } catch (e) {
-    const msg = e instanceof TypeError
-      ? "The URLSense app isn't running, so this link hasn't been checked. Start the app and try again."
-      : e.message;
-    show("error", "Not checked", msg);
-    return;
+    return fail(e);
   }
 
-  const details = (signIn ? "This is a sign-in address, so only the site " + host + " was checked.\n\n" : "")
-      + r.reasoning + (r.redFlags ? "\n\n" + r.redFlags : "");
-  switch (r.verdict) {
-    case "safe":
-      await chrome.storage.session.set({ [CACHE_KEY]: Date.now() });
-      await chrome.runtime.sendMessage({ type: "trustSite", url: target });   // stop checking this site
-      return proceed();
-    case "unsafe":
-      show("unsafe", "Unsafe", details, r.confidence);
-      break;
-    case "unsure":
-      show("unsure", "Unsure", details, r.confidence);
-      break;
-    default:
-      show("error", "Not checked", details);
+  if (r.verdict === "safe") {
+    await chrome.storage.session.set({ [CACHE_KEY]: Date.now() });
+    await chrome.runtime.sendMessage({ type: "trustSite", url: target });
+    return proceed();
+  }
+  present(r, prefix);
+  if (r.verdict === "unsure") return askSource(r, urlToCheck, settings, prefix);
+}
+
+async function askSource(r, url, settings, prefix) {
+  const pick = await ask("Unsure",
+    prefix + "The AI couldn't decide on this link.\n\nWhere did you get it?\n\n"
+    + "If you choose \"Somewhere else\", URLSense will connect to the link from this computer to read "
+    + "its redirects, so the site's owner can see your IP address.",
+    ["Email or text message", "Somewhere else"]);
+  if (pick === 0) {
+    r.verdict = "unsafe";
+    r.confidence = "";
+    r.reasoning = "Marked unsafe because the link came from an email or text. "
+      + "Links sent straight to you can be made just for you, and clicking one can "
+      + "tell the sender that your address or number is real and active.\n\n"
+      + "Original AI assessment: " + r.reasoning;
+    return present(r);
+  }
+
+  lastCanLeave = true;
+  show("checking", "Checking redirects…", "Connecting to the link from this computer.");
+  let second;
+  try {
+    const signals = [...r.signals, "Redirect chain: " + await Pipeline.safeHeaderCheck(url)];
+    second = await Pipeline.classify(url, signals, settings);
+  } catch (e) {
+    r.reasoning = "Redirect check unavailable: " + (e.message || "failed") + "\n\n" + r.reasoning;
+    return present(r);
+  }
+  if (second.verdict === "safe") {
+    second.verdict = "unsure";
+    second.confidence = "";
+    second.reasoning = "The redirect check found nothing alarming, but that isn't enough "
+      + "to call the link safe. " + second.reasoning;
+  }
+  present(second);
+  if (second.verdict === "unsure") return askScan(second, url, settings);
+}
+
+async function askScan(before, url, settings) {
+  const pick = await ask("Unsure",
+    "The redirect check wasn't enough to decide.\n\nScan this link with urlscan.io? The link is sent to "
+    + "urlscan.io, which visits it from its own servers (not your computer) and keeps the scan non-public. "
+    + "The scan can take a minute or two.",
+    ["Scan with urlscan.io", "No thanks"]);
+  if (pick !== 0) return present(before);
+
+  show("checking", "Scanning with urlscan.io…", "This can take a minute or two.");
+  try {
+    const s = await Pipeline.urlscanCheck(url, settings);
+    s.reasoning += "\n\nAssessment before the scan: " + before.reasoning;
+    present(s);
+  } catch (e) {
+    before.reasoning = "Scan unavailable: " + (e.message || "failed") + "\n\n" + before.reasoning;
+    present(before);
   }
 }
 
 if (window.top !== window) {
-  // Another site has put this page inside a frame, likely to trick a click on "Open anyway".
-  // Show nothing and contact nothing.
   document.body.replaceChildren();
 } else {
   $("url").textContent = target;
   $("back").addEventListener("click", goBack);
   $("retry").addEventListener("click", check);
   $("proceed").addEventListener("click", proceed);
+  $("settings").addEventListener("click", () => chrome.runtime.openOptionsPage());
 
   if (!target) {
     show("blocked", "Nothing to check", "This page was opened without a link to check.");
   } else if (document.prerendering) {
-    // Chrome sometimes preloads the top search result. Don't start a check (and pop up the app)
-    // until the user actually opens it.
     document.addEventListener("prerenderingchange", check, { once: true });
   } else {
     check();

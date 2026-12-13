@@ -1,2 +1,4 @@
 config.properties
 target/
+dist/
+dist-release/

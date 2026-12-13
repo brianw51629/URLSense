@@ -1,0 +1,11 @@
+The URLSense app is installed and running. It has no window; it runs in the background and starts again every time you log in.
+
+Two things are left, and both happen in Chrome. Chrome's extensions page and a folder window called "Chrome Extension" should have just opened:
+
+1. On the Chrome extensions page, turn on Developer mode (top right) and click "Load unpacked".
+2. Choose the folder called "Chrome Extension".
+3. A settings page opens. Follow the steps there to get a free Groq key, paste it, and click Save.
+
+After that, open any link: you will see a short "Checking..." page, then the site or a warning.
+
+To remove URLSense later: Settings > Apps > Installed apps > URLSense > Uninstall, then remove the extension on chrome://extensions.

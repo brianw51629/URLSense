@@ -1,0 +1,35 @@
+URLSense (extension + background app): install guide for macOS
+
+What you need: Google Chrome, and a free Groq API key from https://console.groq.com/keys
+
+1. Unzip the download and put the whole folder somewhere permanent
+   (for example Documents/URLSense-app-mac). Chrome loads the extension from the
+   "browser-extension" folder in here, so if you move or delete it later, the
+   extension stops working.
+
+2. Install the app. Open Terminal, type "cd " (with a space), drag the folder from
+   Finder into the Terminal window, press Return, then run:
+       ./install.sh
+   It copies the app to your Applications folder in your home folder and starts it. It
+   has no window and no Dock icon; it just runs in the background, and it starts
+   by itself every time you log in.
+   If you see "Permission denied", run "chmod +x install.sh" first.
+
+3. In Chrome:
+   a. Go to chrome://extensions
+   b. Turn on Developer mode (top right)
+   c. Click Load unpacked and choose the "browser-extension" folder from this download
+
+4. A settings page opens. Follow the steps on it to get a free Groq key, paste it,
+   and click Save. (The urlscan.io key is optional. It is only used for a last-resort
+   scan, and URLSense asks before sending any link to urlscan.io.)
+
+5. Open any link: you will see a "Checking..." page, then either the site or a warning.
+
+If something goes wrong
+- "The URLSense app isn't running": run ./install.sh again, then try the link again.
+- Details are written to ~/.urlsense/service.log.
+- To change a key later, click the URLSense icon in Chrome's toolbar.
+
+To remove everything: run ./uninstall.sh, remove the extension on chrome://extensions,
+and delete this folder.

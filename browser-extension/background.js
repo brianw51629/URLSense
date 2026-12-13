@@ -2,17 +2,8 @@ importScripts("config.js");
 
 const CHECK_PAGE = chrome.runtime.getURL("check.html");
 const GUARD_RULE_ID = 1;
-const PASS_SECONDS = 10;   // an approved URL must start loading within this window
+const PASS_SECONDS = 10;
 
-/**
- * One rule does the interception: every top-level http(s) page load, whether from a clicked link,
- * a Google result, or a URL typed in the address bar, is redirected to check.html with the
- * original URL after the '#'. The page never starts loading until the check page lets it.
- *
- * Only GET navigations are intercepted. Form submissions (POST), such as sending your username
- * and password, go straight through: redirecting them would throw away what you typed. The page
- * holding the form was itself checked when it loaded.
- */
 async function installGuardRule() {
   await chrome.declarativeNetRequest.updateDynamicRules({
     removeRuleIds: [GUARD_RULE_ID],
@@ -29,14 +20,12 @@ async function installGuardRule() {
     }]
   });
 }
-chrome.runtime.onInstalled.addListener(installGuardRule);
+chrome.runtime.onInstalled.addListener(details => {
+  installGuardRule();
+  if (details.reason === "install") chrome.runtime.openOptionsPage();
+});
+chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.runtime.onStartup.addListener(installGuardRule);
-
-// ---------------------------------------------------------------- one-time passes
-//
-// A pass is a short-lived "allow" rule for ONE exact URL in ONE tab. It is removed as soon as
-// that tab commits a page, fails a load, closes, or after PASS_SECONDS, whichever comes first.
-// Passes are tracked in session storage because this service worker can be stopped at any time.
 
 async function getPasses() {
   return (await chrome.storage.session.get("passes")).passes || {};
@@ -55,7 +44,6 @@ function escapeRegex(s) {
   return s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 }
 
-/** Matches exactly this URL and nothing else (no other paths, no subdomains). */
 function exactUrlCondition(url, tabId) {
   const base = { tabIds: [tabId], resourceTypes: ["main_frame"], isUrlFilterCaseSensitive: true };
   return /[*^|]/.test(url)
@@ -66,8 +54,6 @@ function exactUrlCondition(url, tabId) {
 async function grantPass(tabId, url) {
   const prev = (await getPasses())[tabId];
   if (prev && prev.url === url && Date.now() - prev.created < PASS_SECONDS * 1000) {
-    // The same URL bounced straight back to the check page, so the exact-match rule didn't match
-    // what Chrome actually requested. Stop rather than loop or fall back to a looser rule.
     await revokePass(tabId);
     return { ok: false, error: "Chrome changed this address while opening it, so it can't be let through safely." };
   }
@@ -83,13 +69,6 @@ async function grantPass(tabId, url) {
   setTimeout(() => revokePass(tabId, ruleId), PASS_SECONDS * 1000);
   return { ok: true, url };
 }
-
-// ---------------------------------------------------------------- trusted sites
-//
-// When a page passes the check (verdict "safe"), its host is trusted until Chrome is closed:
-// an allow rule for that host means later pages on it (a new Canvas assignment, a different
-// query string) load without being sent to the app at all. Only that exact host and its
-// subdomains are trusted, not the rest of the parent domain. "Open anyway" never grants this.
 
 async function getTrusted() {
   return (await chrome.storage.session.get("trusted")).trusted || {};
@@ -112,10 +91,9 @@ async function trustSite(host) {
   await chrome.storage.session.set({ trusted: latest });
 }
 
-/** Clears passes left behind if the worker was stopped before its timers ran. */
 async function revokeExpiredPasses() {
   const passes = await getPasses();
-  const live = new Set(Object.values(await getTrusted()));   // trusted-site rules are kept
+  const live = new Set(Object.values(await getTrusted()));
   for (const [tabId, pass] of Object.entries(passes)) {
     if (Date.now() - pass.created >= PASS_SECONDS * 1000) await revokePass(Number(tabId));
     else live.add(pass.ruleId);
@@ -127,7 +105,6 @@ async function revokeExpiredPasses() {
 revokeExpiredPasses();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  // Only our check page, open as a whole tab (never inside another site's frame), may ask.
   if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0
       || !sender.url?.startsWith(CHECK_PAGE)) return;
   if (msg?.type !== "allowOnce" && msg?.type !== "trustSite") return;
@@ -146,13 +123,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse,
     err => sendResponse({ ok: false, error: String(err) })
   );
-  return true; // keep the channel open for the async reply
+  return true;
 });
 
 chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, url }) => {
   if (frameId === 0 && !url.startsWith(CHECK_PAGE)) revokePass(tabId);
 });
 chrome.webNavigation.onErrorOccurred.addListener(({ tabId, frameId }) => {
-  if (frameId === 0) revokePass(tabId);   // includes links that turn into downloads
+  if (frameId === 0) revokePass(tabId);
 });
 chrome.tabs.onRemoved.addListener(tabId => revokePass(tabId));

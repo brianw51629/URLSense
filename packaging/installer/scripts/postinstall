@@ -1,0 +1,61 @@
+#!/bin/bash
+LABEL=com.urlsense.service
+ROOT="/Applications/URLSense"
+APP="$ROOT/URLSense.app"
+EXT_ID="nfggnflooijimfheglpaenpchklgkcpe"
+PORT=47615
+
+USER_NAME=$(stat -f%Su /dev/console 2>/dev/null)
+if [ -z "$USER_NAME" ] || [ "$USER_NAME" = "root" ]; then
+  exit 0
+fi
+USER_ID=$(id -u "$USER_NAME")
+USER_HOME=$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | awk '{print $2}')
+[ -n "$USER_HOME" ] || USER_HOME="/Users/$USER_NAME"
+
+HOME_DIR="$USER_HOME/.urlsense"
+PLIST="$USER_HOME/Library/LaunchAgents/$LABEL.plist"
+
+xattr -dr com.apple.quarantine "$ROOT" 2>/dev/null
+
+mkdir -p "$USER_HOME/Library/LaunchAgents" "$HOME_DIR"
+chown "$USER_NAME" "$USER_HOME/Library/LaunchAgents" "$HOME_DIR"
+chmod 700 "$HOME_DIR"
+
+launchctl bootout "gui/$USER_ID/$LABEL" 2>/dev/null
+
+cat > "$PLIST" <<PLISTEOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array><string>$APP/Contents/MacOS/URLSense</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>$HOME_DIR/service.log</string>
+  <key>StandardErrorPath</key><string>$HOME_DIR/service.log</string>
+</dict>
+</plist>
+PLISTEOF
+chown "$USER_NAME" "$PLIST"
+chmod 644 "$PLIST"
+
+launchctl bootstrap "gui/$USER_ID" "$PLIST" 2>/dev/null
+
+for _ in 1 2 3 4 5 6 7 8; do
+  if curl -s -m 2 -X POST -H "Origin: chrome-extension://$EXT_ID" -H "Content-Type: application/json" \
+       -d '{}' "http://127.0.0.1:$PORT/status" | grep -q '"ok":true'; then
+    echo "$(date): installer started the URLSense app" >> "$HOME_DIR/install.log"
+    break
+  fi
+  sleep 1
+done
+chown "$USER_NAME" "$HOME_DIR"/*.log 2>/dev/null
+
+launchctl asuser "$USER_ID" sudo -u "$USER_NAME" open -a "Google Chrome" "chrome://extensions" 2>/dev/null
+launchctl asuser "$USER_ID" sudo -u "$USER_NAME" open "$ROOT" 2>/dev/null
+
+exit 0
