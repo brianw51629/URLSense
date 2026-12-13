@@ -1,11 +1,3 @@
-// The URLSense checking pipeline, ported from the original Java app so the extension works on its own.
-// It runs inside the extension's own pages (the check page and the settings page), never inside a
-// website, and it needs config.js to be loaded first.
-//
-//   Tier 1: domain age + the AI reading the link. Never contacts the site.
-//   Tier 2: follow the link's redirects from this computer (the site can see your IP address).
-//   Tier 3: send the link to urlscan.io, which opens it on its own servers.
-
 const Pipeline = (() => {
   const URLSCAN_API = "https://urlscan.io/api/v1";
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,7 +32,6 @@ const Pipeline = (() => {
     + "REASONING: 2-3 plain sentences on one line\n"
     + "RED_FLAGS: short phrases separated by ' | ', or 'none'";
 
-  /** An error whose message is safe to show the user. `kind` says what they can do about it. */
   class UserError extends Error {
     constructor(message, kind) {
       super(message);
@@ -49,7 +40,6 @@ const Pipeline = (() => {
     }
   }
 
-  // ------------------------------------------------------------------ settings
 
   async function getSettings() {
     const s = await chrome.storage.local.get(["groqKey", "urlscanKey", "groqModel", "groqBaseUrl"]);
@@ -61,7 +51,6 @@ const Pipeline = (() => {
     };
   }
 
-  /** A short complaint if the text can't be an API key, or null if it looks fine. */
   function keyFormatProblem(key) {
     if (/[^\x21-\x7e]/.test(key)) {
       return "A key has no spaces, line breaks or special characters. Copy it again and paste only the key.";
@@ -69,9 +58,7 @@ const Pipeline = (() => {
     return key.length < 8 ? "That is too short to be an API key." : null;
   }
 
-  // ------------------------------------------------------------------ helpers
 
-  /** Strip control characters and cap the length before putting untrusted text anywhere. */
   function clean(s, max) {
     if (s == null) return "";
     const c = String(s).replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
@@ -91,7 +78,6 @@ const Pipeline = (() => {
     "co.in", "co.za", "com.br", "com.cn", "com.mx", "com.tr", "com.sg"
   ]);
 
-  /** Registrable-domain guess: last two labels, or three for a few common suffixes like co.uk. */
   function registrableDomain(host) {
     const labels = host.toLowerCase().split(".");
     if (labels.length <= 2) return host.toLowerCase();
@@ -115,12 +101,6 @@ const Pipeline = (() => {
     return { verdict: "unsure", confidence: "", reasoning: "No reasoning provided.", redFlags: "", signals: [] };
   }
 
-  // ------------------------------------------------------------------ privacy: what the AI sees
-
-  /**
-   * The URL as sent to the AI. Query values are removed; parameter names are kept because they are
-   * useful signals. The fragment is dropped. Anything before an '@' is kept, since "@ tricks" matter.
-   */
   function redactForLlm(url) {
     try {
       const u = new URL(url);
@@ -142,7 +122,6 @@ const Pipeline = (() => {
     }
   }
 
-  /** Query values are hidden from the AI, but a value that is itself a link matters, so say which host it points to. */
   function querySignals(url) {
     const signals = [];
     let q;
@@ -164,9 +143,6 @@ const Pipeline = (() => {
     return signals;
   }
 
-  // ------------------------------------------------------------------ tier 1
-
-  /** Days since registration via RDAP, or null if unknown. Never contacts the target site. */
   async function domainAgeDays(host) {
     if (!host || isIpLiteral(host)) return null;
     try {
@@ -240,7 +216,6 @@ const Pipeline = (() => {
     return new UserError("Groq answered with HTTP " + s + (detail ? ": " + detail : "."), "groq");
   }
 
-  /** Asks the AI for a verdict over the URL plus whatever signals have been collected so far. */
   async function classify(url, signals, settings) {
     if (!settings.groqKey) throw new UserError("No Groq API key is set yet.", "no-key");
     const base = settings.groqBaseUrl.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
@@ -270,17 +245,11 @@ const Pipeline = (() => {
     return r;
   }
 
-  /** First pass: domain age + the AI. Never contacts the target site. */
   async function checkUrl(url, settings) {
     const signals = ["Domain age: " + await domainAgeNote(hostOf(url)), ...querySignals(url)];
     return classify(url, signals, settings);
   }
 
-  /**
-   * Tests a Groq key by asking for its model list, which needs a valid key but uses none of the
-   * free quota. Redirects are refused so the key only ever goes to the configured address.
-   * Returns { status: "ok" | "rejected" | "unreachable", message, models }.
-   */
   async function testGroqKey(apiKey, baseUrl) {
     const base = (baseUrl || URLSENSE.GROQ_BASE_URL).replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
     try {
@@ -294,22 +263,19 @@ const Pipeline = (() => {
       if (r.status === 429) return { status: "ok", message: "", models: [] };
       if (!r.ok) return { status: "unreachable", message: "Groq answered with HTTP " + r.status + ".", models: [] };
       let models = [];
-      try { models = ((await r.json()).data || []).map(m => String(m.id)); } catch { /* the key worked; the list is a bonus */ }
+      try { models = ((await r.json()).data || []).map(m => String(m.id)); } catch { }
       return { status: "ok", message: "", models };
     } catch {
       return { status: "unreachable", message: "Couldn't reach Groq. Check your internet connection.", models: [] };
     }
   }
 
-  // ------------------------------------------------------------------ tier 2
-
-  /** True for addresses that are not on the public internet. Those are never contacted. */
   function isPrivateHost(host) {
     const h = host.toLowerCase();
     if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")
         || h.endsWith(".lan") || h.endsWith(".home.arpa")) return true;
-    if (h.includes(":")) return true;          // IPv6 addresses are never contacted
-    if (!h.includes(".")) return true;         // one-word names like "router"
+    if (h.includes(":")) return true;
+    if (!h.includes(".")) return true;
     const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
     if (m) {
       const a = Number(m[1]), b = Number(m[2]);
@@ -322,12 +288,6 @@ const Pipeline = (() => {
     return false;
   }
 
-  /**
-   * Opens the link with a HEAD request from this computer and reports where it ended up.
-   * The site's owner can see the user's IP address, so only call this after the user agreed,
-   * and never for links that came from an email or text. No cookies are sent. The browser follows
-   * redirects by itself, so only the final address is visible, not every hop.
-   */
   async function safeHeaderCheck(url) {
     let u;
     try { u = new URL(url); } catch { return "blocked: invalid URL"; }
@@ -340,7 +300,7 @@ const Pipeline = (() => {
         credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer"
       }, 8000);
       let finalHost = u.hostname;
-      try { finalHost = new URL(r.url).hostname; } catch { /* keep the start host */ }
+      try { finalHost = new URL(r.url).hostname; } catch { }
       const moved = r.redirected
         ? "redirected from " + u.hostname + " to " + finalHost
         : "no redirect (stayed on " + u.hostname + ")";
@@ -352,7 +312,6 @@ const Pipeline = (() => {
     }
   }
 
-  // ------------------------------------------------------------------ tier 3
 
   async function urlscanCall(method, url, body, key) {
     let resp;
@@ -367,7 +326,7 @@ const Pipeline = (() => {
       throw new UserError("Couldn't reach urlscan.io. Check your internet connection.", "network");
     }
     let data = null;
-    try { data = JSON.parse(await resp.text()); } catch { /* not JSON */ }
+    try { data = JSON.parse(await resp.text()); } catch { }
     return { status: resp.status, data, headers: resp.headers };
   }
 
@@ -382,11 +341,6 @@ const Pipeline = (() => {
     return "urlscan.io " + step + " failed (HTTP " + r.status + ")" + (msg ? ": " + msg + "." : ".") + hint;
   }
 
-  /**
-   * Submits the link to urlscan.io as a private scan, waits for it, and scores the result.
-   * urlscan.io visits the site from its own servers, so the site never sees this computer.
-   * The link itself IS sent to urlscan.io.
-   */
   async function urlscanCheck(url, settings) {
     const key = settings.urlscanKey;
     if (!key) throw new UserError("urlscan.io isn't set up. Add your urlscan.io key in the URLSense settings.", "no-urlscan-key");
@@ -396,8 +350,6 @@ const Pipeline = (() => {
     const uuid = String(sub.data?.uuid || "");
     if (!UUID.test(uuid)) throw new UserError("urlscan.io returned an unexpected scan id.", "urlscan");
 
-    // urlscan.io's docs say to wait at least 10 seconds before the first poll. Until the scan finishes
-    // the result endpoint answers 404, so keep polling for up to about 90 seconds.
     const deadline = Date.now() + 90000;
     await sleep(10000);
     for (;;) {
@@ -410,11 +362,6 @@ const Pipeline = (() => {
     }
   }
 
-  /**
-   * Rule-based scoring over structured fields of urlscan.io's result. Every read is defensive: a
-   * missing field just contributes nothing. A clean scan stays "unsure", because evasive pages can
-   * behave well when they detect a scanner.
-   */
   function score(r, uuid) {
     let points = 0;
     const findings = [];
@@ -422,7 +369,7 @@ const Pipeline = (() => {
     const verdicts = r?.verdicts || {};
     const urlscan = verdicts.urlscan || {};
     const hasVerdict = typeof urlscan.score === "number";
-    const verdictScore = hasVerdict ? urlscan.score : 0;   // -100 (legitimate) to 100 (malicious)
+    const verdictScore = hasVerdict ? urlscan.score : 0;
 
     if (verdictScore >= 50) {
       points += 60; findings.push("urlscan.io rates the page as likely malicious (score " + verdictScore + ")");
@@ -481,7 +428,6 @@ const Pipeline = (() => {
   return {
     UserError, getSettings, keyFormatProblem, testGroqKey,
     checkUrl, classify, safeHeaderCheck, urlscanCheck,
-    // exposed for tests
     parseReply, redactForLlm, querySignals, registrableDomain, isPrivateHost, score, domainAgeNote
   };
 })();

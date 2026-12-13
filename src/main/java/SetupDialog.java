@@ -1,21 +1,33 @@
-import javax.swing.*;
-import java.awt.*;
+
+import java.awt.Color;
+import java.awt.Desktop;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.Frame;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.io.IOException;
 import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * The window where the user pastes their API keys. Shown on first launch (when
- * there is no Groq key)
- * and again whenever they click "API keys..." in the main window.
- *
- * The Groq key is checked with a real request before it is saved, so a typo is
- * caught here instead of
- * showing up later as a failed link check. Keys are masked while typing and are
- * never written anywhere
- * except the per-user settings file (see AppSettings).
- */
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JPasswordField;
+import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
+import javax.swing.SwingWorker;
+import javax.swing.UIManager;
+import javax.swing.WindowConstants;
+
 final class SetupDialog {
 
     private static final Color ERROR = new Color(0xb3261e);
@@ -145,11 +157,6 @@ final class SetupDialog {
         dialog.setResizable(false);
     }
 
-    /**
-     * Shows the window and waits until it is closed. Call it on the Swing event
-     * thread.
-     * Returns true if keys were saved.
-     */
     static boolean show(Frame owner, boolean firstRun) {
         SetupDialog d = new SetupDialog(owner, firstRun);
         d.dialog.setLocationRelativeTo(owner);
@@ -162,17 +169,19 @@ final class SetupDialog {
         String urlscan = new String(urlscanField.getPassword()).trim();
 
         String problem = null;
-        if (groq.isEmpty() && savedGroq == null)
-            problem = "Enter your Groq API key.";
-        else if (!groq.isEmpty())
+        if (groq.isEmpty() && savedGroq == null) {
+            problem = "Enter your Groq API key."; 
+        }else if (!groq.isEmpty()) {
             problem = AppSettings.keyFormatProblem(groq);
-        if (problem == null && !urlscan.isEmpty())
+        }
+        if (problem == null && !urlscan.isEmpty()) {
             problem = AppSettings.keyFormatProblem(urlscan);
+        }
         if (problem != null) {
             showError(problem);
             return;
         }
-        if (groq.isEmpty()) { // nothing new for Groq: no need to test anything
+        if (groq.isEmpty()) {
             persist(groq, urlscan);
             return;
         }
@@ -199,15 +208,18 @@ final class SetupDialog {
                     check = new AppSettings.KeyCheck(AppSettings.Status.UNREACHABLE, "The check failed unexpectedly.");
                 }
                 switch (check.status()) {
-                    case OK -> persist(groq, urlscan);
-                    case REJECTED -> showError(check.message());
+                    case OK ->
+                        persist(groq, urlscan);
+                    case REJECTED ->
+                        showError(check.message());
                     case UNREACHABLE -> {
                         status.setText(" ");
                         int pick = JOptionPane.showConfirmDialog(dialog,
                                 check.message() + "\n\nThe key couldn't be checked. Save it anyway?",
                                 "Couldn't check the key", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
-                        if (pick == JOptionPane.YES_OPTION)
+                        if (pick == JOptionPane.YES_OPTION) {
                             persist(groq, urlscan);
+                        }
                     }
                 }
             }
@@ -216,13 +228,16 @@ final class SetupDialog {
 
     private void persist(String groq, String urlscan) {
         Map<String, String> updates = new LinkedHashMap<>();
-        if (!groq.isEmpty())
+        if (!groq.isEmpty()) {
             updates.put("GROQ_API_KEY", groq);
-        if (!urlscan.isEmpty())
+        }
+        if (!urlscan.isEmpty()) {
             updates.put("URLSCAN_API_KEY", urlscan);
+        }
         try {
-            if (!updates.isEmpty())
+            if (!updates.isEmpty()) {
                 AppSettings.save(updates);
+            }
             saved = !updates.isEmpty();
             groqField.setText("");
             urlscanField.setText("");
@@ -247,8 +262,9 @@ final class SetupDialog {
         JLabel l = new JLabel(text);
         l.setFont(l.getFont().deriveFont(Font.PLAIN, l.getFont().getSize2D() - 1f));
         Color muted = UIManager.getColor("Label.disabledForeground");
-        if (muted != null)
+        if (muted != null) {
             l.setForeground(muted);
+        }
         return l;
     }
 

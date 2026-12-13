@@ -1,6 +1,5 @@
 const $ = id => document.getElementById(id);
 
-// The URL to check, normalized the same way Chrome normalizes it, without any #fragment.
 const target = (() => {
   try {
     const u = new URL(location.hash.slice(1));
@@ -13,10 +12,6 @@ const target = (() => {
 const CACHE_KEY = "safe:" + target;
 const host = target ? new URL(target).hostname : "";
 
-/**
- * True for addresses that are part of logging in: sign-in pages, and the hops back from a
- * sign-in service, which carry one-time codes (?code=…&state=…, SAML responses, tokens).
- */
 function isSignInUrl(href) {
   const u = new URL(href);
   const signInSegment = /^(log-?in|log-?on|sign-?in|sign-?on|sso|saml2?|oauth2?|openid|oidc|auth|authorize|authorization|callback|session|sessions)$/i;
@@ -40,7 +35,6 @@ function show(verdict, heading, details, confidence = "") {
 let lastCanLeave = false;
 let running = false;
 
-/** Shows a question with buttons and resolves with the index of the one clicked. */
 function ask(heading, details, labels) {
   show("asking", heading, details);
   return new Promise(resolve => {
@@ -65,7 +59,7 @@ async function proceed() {
 
 async function goBack() {
   if (history.length > 1) { history.back(); return; }
-  const tab = await chrome.tabs.getCurrent();   // nothing to go back to: close the tab instead
+  const tab = await chrome.tabs.getCurrent();
   if (tab) chrome.tabs.remove(tab.id);
 }
 
@@ -102,8 +96,6 @@ async function run() {
   const cached = (await chrome.storage.session.get(CACHE_KEY))[CACHE_KEY];
   if (cached && Date.now() - cached < URLSENSE.SAFE_CACHE_MINUTES * 60_000) return proceed();
 
-  // Logging in: check only the site itself (https://host/), never the sign-in address with its
-  // codes. (Sites that already passed are trusted and never reach this page at all.)
   const signIn = isSignInUrl(target);
   const urlToCheck = signIn ? new URL(target).origin + "/" : target;
   const prefix = signIn ? "This is a sign-in address, so only the site " + host + " was checked.\n\n" : "";
@@ -120,14 +112,13 @@ async function run() {
 
   if (r.verdict === "safe") {
     await chrome.storage.session.set({ [CACHE_KEY]: Date.now() });
-    await chrome.runtime.sendMessage({ type: "trustSite", url: target });   // stop checking this site
+    await chrome.runtime.sendMessage({ type: "trustSite", url: target });
     return proceed();
   }
   present(r, prefix);
   if (r.verdict === "unsure") return askSource(r, urlToCheck, settings, prefix);
 }
 
-/** Unsure: ask where the link came from. Email/text means unsafe. Anywhere else, check redirects. */
 async function askSource(r, url, settings, prefix) {
   const pick = await ask("Unsure",
     prefix + "The AI couldn't decide on this link.\n\nWhere did you get it?\n\n"
@@ -164,7 +155,6 @@ async function askSource(r, url, settings, prefix) {
   if (second.verdict === "unsure") return askScan(second, url, settings);
 }
 
-/** Still unsure after the redirect check: ask before sending the link to urlscan.io. */
 async function askScan(before, url, settings) {
   const pick = await ask("Unsure",
     "The redirect check wasn't enough to decide.\n\nScan this link with urlscan.io? The link is sent to "
@@ -185,8 +175,6 @@ async function askScan(before, url, settings) {
 }
 
 if (window.top !== window) {
-  // Another site has put this page inside a frame, likely to trick a click on "Open anyway".
-  // Show nothing and contact nothing.
   document.body.replaceChildren();
 } else {
   $("url").textContent = target;
@@ -198,8 +186,6 @@ if (window.top !== window) {
   if (!target) {
     show("blocked", "Nothing to check", "This page was opened without a link to check.");
   } else if (document.prerendering) {
-    // Chrome sometimes preloads the top search result. Don't start a check (and pop up the app)
-    // until the user actually opens it.
     document.addEventListener("prerenderingchange", check, { once: true });
   } else {
     check();

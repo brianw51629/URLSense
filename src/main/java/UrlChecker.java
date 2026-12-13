@@ -1,3 +1,4 @@
+
 import com.fasterxml.jackson.databind.*;
 import com.openai.client.OpenAIClient;
 import com.openai.client.okhttp.OpenAIOkHttpClient;
@@ -62,28 +63,16 @@ public class UrlChecker {
     static final Pattern UUID_PATTERN = Pattern
             .compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
-    /**
-     * For the urlscan.io API. Never follows redirects on its own (see urlscanCall).
-     */
     static final HttpClient HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
             .connectTimeout(Duration.ofSeconds(5))
             .build();
 
-    /** Only for RDAP lookups: rdap.org redirects to the registry's RDAP server. */
     static final HttpClient RDAP_HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(5))
             .build();
 
-    /**
-     * For contacting the UNTRUSTED target. The DNS hook rejects non-public
-     * addresses at the moment
-     * of connection, and OkHttp connects to exactly the addresses the hook
-     * returned, so there is no
-     * gap for DNS rebinding. Redirects are followed manually so every hop can be
-     * checked.
-     */
     static final OkHttpClient SAFE_CLIENT = new OkHttpClient.Builder()
             .followRedirects(false)
             .followSslRedirects(false)
@@ -95,8 +84,9 @@ public class UrlChecker {
                 public List<InetAddress> lookup(String hostname) throws UnknownHostException {
                     List<InetAddress> addrs = Dns.SYSTEM.lookup(hostname);
                     for (InetAddress a : addrs) {
-                        if (!isPublicAddress(a))
+                        if (!isPublicAddress(a)) {
                             throw new UnknownHostException("blocked non-public address");
+                        }
                     }
                     return addrs;
                 }
@@ -104,15 +94,13 @@ public class UrlChecker {
             .build();
 
     static class Result {
+
         String verdict = "unsure";
         String confidence = "";
         String reasoning = "No reasoning provided.";
         String redFlags = "";
-        List<String> signals = new ArrayList<>(); // carried forward so a second pass can add to them
+        List<String> signals = new ArrayList<>();
     }
-
-    // config: defaults, then the per-user file ~/.urlsense/config.properties (see
-    // AppSettings)
 
     static Properties loadConfig() {
         return AppSettings.load();
@@ -130,23 +118,18 @@ public class UrlChecker {
         return value.trim();
     }
 
-    /** Returns null when the property is missing, blank, or still a placeholder. */
     static String optionalProperty(String name) {
         String value = loadConfig().getProperty(name);
-        if (value == null || value.isBlank() || value.startsWith("your-"))
+        if (value == null || value.isBlank() || value.startsWith("your-")) {
             return null;
+        }
         return value.trim();
     }
 
-    // helpers
-
-    /**
-     * Strip control characters and cap length before putting untrusted text
-     * anywhere.
-     */
     static String clean(String s, int max) {
-        if (s == null)
+        if (s == null) {
             return "";
+        }
         String c = s.replaceAll("\\p{Cntrl}", "?");
         return c.length() > max ? c.substring(0, max) : c;
     }
@@ -155,16 +138,11 @@ public class UrlChecker {
         return host.matches("^[0-9.]+$") || host.contains(":");
     }
 
-    /**
-     * Naive registrable-domain guess (last two labels). Wrong for suffixes like
-     * co.uk;
-     * swap in a Public Suffix List library (e.g. Guava's InternetDomainName) for
-     * production.
-     */
     static String registrableDomain(String host) {
         String[] labels = host.toLowerCase().split("\\.");
-        if (labels.length <= 2)
+        if (labels.length <= 2) {
             return host.toLowerCase();
+        }
         return labels[labels.length - 2] + "." + labels[labels.length - 1];
     }
 
@@ -177,15 +155,8 @@ public class UrlChecker {
         }
     }
 
-    // privacy: what the LLM sees
-
     static final Pattern PARAM_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_.\\-\\[\\]]{0,30}");
 
-    /**
-     * The URL as sent to the LLM. Query values are removed
-     * parameter names are kept because they are useful signals. The
-     * fragment is dropped. The path is kept as-is.
-     */
     static String redactForLlm(String url) {
         try {
             URI u = new URI(url);
@@ -198,8 +169,9 @@ public class UrlChecker {
                 for (String pair : q.split("&")) {
                     int eq = pair.indexOf('=');
                     String name = eq < 0 ? pair : pair.substring(0, eq);
-                    if (!PARAM_NAME.matcher(name).matches())
+                    if (!PARAM_NAME.matcher(name).matches()) {
                         name = "[removed]";
+                    }
                     parts.add(eq < 0 ? name : name + "=[removed]");
                 }
                 out.append('?').append(String.join("&", parts));
@@ -211,10 +183,6 @@ public class UrlChecker {
         }
     }
 
-    /**
-     * Query values are hidden from the LLM, but a value that is itself a link
-     * matters, so report just the host it points to.
-     */
     static List<String> querySignals(String url) {
         List<String> signals = new ArrayList<>();
         String q;
@@ -223,14 +191,16 @@ public class UrlChecker {
         } catch (Exception e) {
             return signals;
         }
-        if (q == null || q.isEmpty())
+        if (q == null || q.isEmpty()) {
             return signals;
+        }
         signals.add("Query string: values were removed for privacy before this check; "
                 + "their absence is not a signal.");
         for (String pair : q.split("&")) {
             int eq = pair.indexOf('=');
-            if (eq < 0 || signals.size() > 4)
+            if (eq < 0 || signals.size() > 4) {
                 continue;
+            }
             String value;
             try {
                 value = URLDecoder.decode(pair.substring(eq + 1), java.nio.charset.StandardCharsets.UTF_8);
@@ -240,8 +210,9 @@ public class UrlChecker {
             if (value.matches("(?i)^https?://.*")) {
                 String host = hostOf(value);
                 String name = pair.substring(0, eq);
-                if (!PARAM_NAME.matcher(name).matches())
+                if (!PARAM_NAME.matcher(name).matches()) {
                     name = "[removed]";
+                }
                 if (!host.isEmpty()) {
                     signals.add("Query parameter '" + name + "' contains a link to host: " + clean(host, 100));
                 }
@@ -250,23 +221,19 @@ public class UrlChecker {
         return signals;
     }
 
-    // Tier 1: domain age
-
-    /**
-     * Days since registration via RDAP, or null if unknown. Never connects to the
-     * target site.
-     */
     static Long domainAgeDays(String host) {
-        if (host.isEmpty() || isIpLiteral(host))
+        if (host.isEmpty() || isIpLiteral(host)) {
             return null;
+        }
         try {
             HttpRequest req = HttpRequest.newBuilder(URI.create("https://rdap.org/domain/" + registrableDomain(host)))
                     .timeout(Duration.ofSeconds(6))
                     .header("Accept", "application/rdap+json")
                     .GET().build();
             HttpResponse<String> r = RDAP_HTTP.send(req, HttpResponse.BodyHandlers.ofString());
-            if (r.statusCode() != 200)
+            if (r.statusCode() != 200) {
                 return null;
+            }
 
             for (JsonNode ev : MAPPER.readTree(r.body()).path("events")) {
                 if ("registration".equals(ev.path("eventAction").asText())) {
@@ -284,53 +251,45 @@ public class UrlChecker {
     }
 
     static String domainAgeNote(String host) {
-        if (isIpLiteral(host))
+        if (isIpLiteral(host)) {
             return "host is a raw IP address";
+        }
         Long days = domainAgeDays(host);
-        if (days == null)
+        if (days == null) {
             return "unknown (not evidence either way)";
-        if (days < NEW_DOMAIN_DAYS)
+        }
+        if (days < NEW_DOMAIN_DAYS) {
             return days + " days old (newly registered)";
+        }
         return "not newly registered (age alone is not evidence of safety)";
     }
 
-    // Tier 2: redirect chain (Only IP exposed)
-
     static boolean isPublicAddress(InetAddress a) {
         if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress()
-                || a.isSiteLocalAddress() || a.isMulticastAddress())
+                || a.isSiteLocalAddress() || a.isMulticastAddress()) {
             return false;
+        }
         byte[] b = a.getAddress();
-        if (b.length == 16 && (b[0] & 0xfe) == 0xfc)
-            return false; // fc00::/7
-        if (b.length == 4 && (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64)
-            return false; // 100.64.0.0/10
-        return true;
-    }
-
-    /**
-     * OkHttp skips the DNS hook for literal IPs, so check those here. Hostnames are
-     * checked
-     * inside SAFE_CLIENT's DNS hook at connection time. InetAddress.getByName()
-     * does no DNS
-     * lookup for a literal.
-     */
-    static boolean isAllowedTarget(HttpUrl u) throws UnknownHostException {
-        if (!u.scheme().equals("http") && !u.scheme().equals("https"))
+        if (b.length == 16 && (b[0] & 0xfe) == 0xfc) {
             return false;
-        String host = u.host();
-        if (isIpLiteral(host))
-            return isPublicAddress(InetAddress.getByName(host));
+        }
+        if (b.length == 4 && (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64) {
+            return false;
+        }
         return true;
     }
 
-    /**
-     * Follows redirect headers only, validating every hop.
-     * This connects to the target from THIS computer, so the site's owner can see
-     * the user's IP
-     * Only call it after the user has agreed, and never for
-     * links that came from an email or text.
-     */
+    static boolean isAllowedTarget(HttpUrl u) throws UnknownHostException {
+        if (!u.scheme().equals("http") && !u.scheme().equals("https")) {
+            return false;
+        }
+        String host = u.host();
+        if (isIpLiteral(host)) {
+            return isPublicAddress(InetAddress.getByName(host));
+        }
+        return true;
+    }
+
     static String safeHeaderCheck(String url) {
         StringBuilder chain = new StringBuilder();
         try {
@@ -356,8 +315,9 @@ public class UrlChecker {
                         return clean(chain + "final content-type: " + (type == null ? "?" : type), 500);
                     }
                     HttpUrl next = req.url().resolve(loc);
-                    if (next == null)
+                    if (next == null) {
                         return clean(chain + "redirect to an invalid URL", 500);
+                    }
                     current = next.toString();
                 }
             }
@@ -367,9 +327,6 @@ public class UrlChecker {
         }
     }
 
-    // first pass + LLM (Tier 1)
-
-    /** First pass: domain age + LLM. Never contacts the target site. */
     static Result checkUrl(String url) {
         List<String> signals = new ArrayList<>();
         signals.add("Domain age: " + domainAgeNote(hostOf(url)));
@@ -377,10 +334,6 @@ public class UrlChecker {
         return classify(url, signals);
     }
 
-    /**
-     * Asks the LLM for a verdict over the URL plus whatever signals have been
-     * collected so far.
-     */
     static Result classify(String url, List<String> signals) {
         Properties config = loadConfig();
         String apiKey = requireProperty(config, "GROQ_API_KEY");
@@ -414,12 +367,6 @@ public class UrlChecker {
         return r;
     }
 
-    /**
-     * Turns a failed Groq call into something the user can act on. It matches on
-     * the exception's
-     * name and message rather than importing the client library's exception
-     * classes.
-     */
     static String groqErrorMessage(RuntimeException e) {
         String kind = e.getClass().getSimpleName();
         String msg = String.valueOf(e.getMessage());
@@ -440,12 +387,14 @@ public class UrlChecker {
             String upper = trimmed.toUpperCase();
             if (upper.startsWith("VERDICT:")) {
                 String v = trimmed.substring(8).trim().toLowerCase();
-                if (v.equals("safe") || v.equals("unsafe") || v.equals("unsure"))
+                if (v.equals("safe") || v.equals("unsafe") || v.equals("unsure")) {
                     r.verdict = v;
+                }
             } else if (upper.startsWith("CONFIDENCE:")) {
                 Matcher m = Pattern.compile("\\d+").matcher(trimmed);
-                if (m.find())
+                if (m.find()) {
                     r.confidence = m.group() + "% confident";
+                }
             } else if (upper.startsWith("REASONING:")) {
                 r.reasoning = trimmed.substring(10).trim();
             } else if (upper.startsWith("RED_FLAGS:")) {
@@ -458,16 +407,10 @@ public class UrlChecker {
         return r;
     }
 
-    // Tier 3: urlscan.io scan
-
     record Reply(int status, byte[] body, HttpHeaders headers) {
+
     }
 
-    /**
-     * One call to the urlscan.io API. Redirects are followed by hand and only to
-     * urlscan.io itself,
-     * so the API key is never sent anywhere else, and responses are capped in size.
-     */
     static Reply urlscanCall(String method, String url, String jsonBody, String apiKey)
             throws IOException, InterruptedException {
         String current = url;
@@ -489,8 +432,9 @@ public class UrlChecker {
             try (InputStream in = resp.body()) {
                 body = in.readNBytes(MAX_RESPONSE_BYTES + 1);
             }
-            if (body.length > MAX_RESPONSE_BYTES)
+            if (body.length > MAX_RESPONSE_BYTES) {
                 throw new IOException("urlscan.io response was too large.");
+            }
 
             int code = resp.statusCode();
             if (code == 301 || code == 302 || code == 307 || code == 308) {
@@ -508,7 +452,6 @@ public class UrlChecker {
         throw new IOException("Too many redirects from urlscan.io.");
     }
 
-    /** Builds a short, safe error message from a failed urlscan.io reply. */
     static String urlscanError(String step, Reply r) {
         if (r.status() == 429) {
             String wait = r.headers().firstValue("X-Rate-Limit-Reset-After").orElse("");
@@ -527,26 +470,18 @@ public class UrlChecker {
                 + (msg.isEmpty() ? "." : ": " + clean(msg, 200) + ".") + hint;
     }
 
-    /**
-     * "private" unless URLSCAN_VISIBILITY says "unlisted". Public scans are
-     * deliberately not supported.
-     */
     static String scanVisibility() {
         String v = optionalProperty("URLSCAN_VISIBILITY");
-        if (v == null)
+        if (v == null) {
             return "private";
+        }
         v = v.toLowerCase();
-        if (v.equals("private") || v.equals("unlisted"))
+        if (v.equals("private") || v.equals("unlisted")) {
             return v;
+        }
         throw new IllegalStateException("URLSCAN_VISIBILITY must be \"private\" or \"unlisted\".");
     }
 
-    /**
-     * Submits the URL to urlscan.io, waits for the scan, and scores the result.
-     * urlscan.io visits the site from its own servers, so the target never sees
-     * this computer.
-     * The URL itself IS sent to urlscan.io (as a non-public scan).
-     */
     static Result urlscanCheck(String url) throws Exception {
         String key = optionalProperty("URLSCAN_API_KEY");
         if (key == null) {
@@ -557,41 +492,35 @@ public class UrlChecker {
 
         String body = MAPPER.writeValueAsString(Map.of("url", url, "visibility", visibility));
         Reply sub = urlscanCall("POST", URLSCAN_API + "/scan/", body, key);
-        if (sub.status() != 200)
+        if (sub.status() != 200) {
             throw new IOException(urlscanError("submission", sub));
+        }
 
         String uuid = MAPPER.readTree(sub.body()).path("uuid").asText("");
-        if (!UUID_PATTERN.matcher(uuid).matches())
+        if (!UUID_PATTERN.matcher(uuid).matches()) {
             throw new IOException("urlscan.io returned an unexpected scan id.");
+        }
 
-        // urlscan.io's docs say to wait at least 10 seconds before the first poll.
-        // Until the scan
-        // finishes the result endpoint answers 404, so keep polling, up to about 90
-        // seconds.
         long deadline = System.nanoTime() + Duration.ofSeconds(90).toNanos();
         Thread.sleep(10_000);
         while (true) {
             Reply r = urlscanCall("GET", URLSCAN_API + "/result/" + uuid + "/", null, key);
-            if (r.status() == 200)
+            if (r.status() == 200) {
                 return score(MAPPER.readTree(r.body()), uuid);
-            if (r.status() == 410)
+            }
+            if (r.status() == 410) {
                 throw new IOException("urlscan.io deleted the scan result.");
-            if (r.status() != 404)
+            }
+            if (r.status() != 404) {
                 throw new IOException(urlscanError("result lookup", r));
-            if (System.nanoTime() > deadline)
+            }
+            if (System.nanoTime() > deadline) {
                 throw new IOException("urlscan.io didn't finish the scan in time.");
+            }
             Thread.sleep(3_000);
         }
     }
 
-    /**
-     * Rule-based scoring over structured fields of urlscan.io's result.
-     * The fields used come from urlscan.io's Result API reference, and every read
-     * is
-     * defensive: a missing field just contributes nothing. A clean scan stays
-     * "unsure", because
-     * evasive pages can behave well when they detect a scanner.
-     */
     static Result score(JsonNode r, String uuid) {
         int points = 0;
         List<String> findings = new ArrayList<>();
@@ -599,7 +528,7 @@ public class UrlChecker {
         JsonNode verdicts = r.path("verdicts");
         JsonNode urlscan = verdicts.path("urlscan");
         boolean hasVerdict = urlscan.has("score");
-        int verdictScore = urlscan.path("score").asInt(0); // -100 (legitimate) to 100 (malicious)
+        int verdictScore = urlscan.path("score").asInt(0);
 
         if (verdictScore >= 50) {
             points += 60;
@@ -617,8 +546,9 @@ public class UrlChecker {
 
         List<String> categories = new ArrayList<>();
         for (JsonNode c : urlscan.path("categories")) {
-            if (categories.size() < 3)
+            if (categories.size() < 3) {
                 categories.add(clean(c.asText(""), 30));
+            }
         }
         if (!categories.isEmpty()) {
             points += 50;
@@ -628,8 +558,9 @@ public class UrlChecker {
         List<String> brands = new ArrayList<>();
         for (JsonNode b : urlscan.path("brands")) {
             String name = clean(b.isObject() ? b.path("name").asText("") : b.asText(""), 40);
-            if (!name.isEmpty() && brands.size() < 3)
+            if (!name.isEmpty() && brands.size() < 3) {
                 brands.add(name);
+            }
         }
         if (!brands.isEmpty()) {
             points += 20;
@@ -666,42 +597,38 @@ public class UrlChecker {
                     + ". " + caveat;
         }
         out.reasoning += "\n\nFull report (sign in to urlscan.io to open it): https://urlscan.io/result/" + uuid + "/";
-        if (!findings.isEmpty())
+        if (!findings.isEmpty()) {
             out.redFlags = "Findings:\n\u2022 " + String.join("\n\u2022 ", findings);
+        }
         return out;
     }
 
-    // input
-
     static String normalizeUrl(String raw) throws Exception {
         String trimmed = raw.trim();
-        if (trimmed.isEmpty())
+        if (trimmed.isEmpty()) {
             throw new Exception("No URL was received.");
+        }
         String withScheme = trimmed.matches("(?i)^[a-z][a-z0-9+.-]*://.*") ? trimmed : "https://" + trimmed;
         try {
             URI uri = new URI(withScheme);
-            if (uri.getHost() == null)
+            if (uri.getHost() == null) {
                 throw new Exception();
+            }
             String scheme = uri.getScheme().toLowerCase();
-            if (!scheme.equals("http") && !scheme.equals("https"))
+            if (!scheme.equals("http") && !scheme.equals("https")) {
                 throw new Exception();
+            }
         } catch (Exception e) {
             throw new Exception("That doesn't look like a valid http(s) URL.");
         }
         return withScheme;
     }
 
-    // browser listener
-
     static final int DEFAULT_LISTENER_PORT = 47615;
     static final int MAX_REQUEST_BYTES = 16 * 1024;
     static final int MAX_IN_FLIGHT = 10;
     static final AtomicInteger IN_FLIGHT = new AtomicInteger();
 
-    /**
-     * A result that means "the check itself couldn't run", sent to the browser as
-     * verdict "error".
-     */
     static Result errorResult(String message) {
         Result r = new Result();
         r.verdict = "error";
@@ -709,14 +636,6 @@ public class UrlChecker {
         return r;
     }
 
-    /**
-     * Local endpoint for the browser extension. Bound to 127.0.0.1 only, and it
-     * serves only requests
-     * whose Origin is this project's extension, so ordinary web pages can't drive
-     * it.
-     * The reply is sent once the whole pipeline is finished, including any
-     * questions the app asks.
-     */
     static void startBrowserListener(UrlChecker app) throws IOException {
         Properties config = loadConfig();
         String extensionId = requireProperty(config, "EXTENSION_ID");
@@ -734,7 +653,7 @@ public class UrlChecker {
                 try {
                     sendJson(ex, 500, Map.of("verdict", "error", "reasoning", "Internal error in URL Checker."));
                 } catch (Exception ignored) {
-                } // headers were already sent
+                }
             } finally {
                 ex.close();
             }
@@ -782,7 +701,6 @@ public class UrlChecker {
             return;
         }
 
-        // Cap the backlog so a flood of requests can't pile up threads and dialogs.
         if (IN_FLIGHT.incrementAndGet() > MAX_IN_FLIGHT) {
             IN_FLIGHT.decrementAndGet();
             sendJson(ex, 429, Map.of("verdict", "error",
@@ -794,7 +712,7 @@ public class UrlChecker {
         try {
             r = future.get(5, TimeUnit.MINUTES);
         } catch (TimeoutException e) {
-            future.cancel(false); // drop it from the queue if it hasn't started
+            future.cancel(false);
             r = errorResult("The check took too long.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -821,23 +739,17 @@ public class UrlChecker {
         }
     }
 
-    // UI
-
     private final JLabel currentUrlLabel = new JLabel(" ");
     private final JLabel verdictLabel = new JLabel(" ");
     private final JLabel confidenceLabel = new JLabel(" ");
     private final JTextArea detailsArea = new JTextArea();
-    private String lastUrl = ""; // only touched on the Swing event thread
+    private String lastUrl = "";
     private JFrame frame;
 
     private boolean busy = false;
     private CompletableFuture<Result> pending;
     private final Deque<Map.Entry<String, CompletableFuture<Result>>> browserQueue = new ArrayDeque<>();
 
-    /**
-     * Called from a listener thread. Queues the URL; the future completes when its
-     * check is finished.
-     */
     CompletableFuture<Result> requestCheck(String url) {
         CompletableFuture<Result> f = new CompletableFuture<>();
         SwingUtilities.invokeLater(() -> {
@@ -849,19 +761,16 @@ public class UrlChecker {
 
     private void runNextBrowserCheck() {
         while (!browserQueue.isEmpty() && browserQueue.peek().getValue().isDone()) {
-            browserQueue.poll(); // the browser already gave up on this one
+            browserQueue.poll();
         }
-        if (busy || browserQueue.isEmpty())
+        if (busy || browserQueue.isEmpty()) {
             return;
+        }
         Map.Entry<String, CompletableFuture<Result>> next = browserQueue.poll();
         pending = next.getValue();
         startCheck(next.getKey());
     }
 
-    /**
-     * Every check ends here: answers the waiting browser request (if any) and
-     * starts the next one.
-     */
     private void finish(Result r) {
         busy = false;
         if (pending != null) {
@@ -871,16 +780,14 @@ public class UrlChecker {
         runNextBrowserCheck();
     }
 
-    /**
-     * The app needs an answer for a browser check, so make sure its window is
-     * visible.
-     */
     private void bringToFront() {
-        if (pending == null)
+        if (pending == null) {
             return;
-        if (frame.getExtendedState() == Frame.ICONIFIED)
+        }
+        if (frame.getExtendedState() == Frame.ICONIFIED) {
             frame.setExtendedState(Frame.NORMAL);
-        frame.setAlwaysOnTop(true); // toFront() alone often just flashes the taskbar button
+        }
+        frame.setAlwaysOnTop(true);
         frame.toFront();
         frame.requestFocus();
         frame.setAlwaysOnTop(false);
@@ -938,9 +845,12 @@ public class UrlChecker {
 
     private void displayResult(Result r) {
         verdictLabel.setForeground(switch (r.verdict) {
-            case "safe" -> new Color(0x1f7a4d);
-            case "unsafe" -> new Color(0xb3261e);
-            default -> new Color(0xa66a00);
+            case "safe" ->
+                new Color(0x1f7a4d);
+            case "unsafe" ->
+                new Color(0xb3261e);
+            default ->
+                new Color(0xa66a00);
         });
         verdictLabel.setText(r.verdict.substring(0, 1).toUpperCase() + r.verdict.substring(1));
         confidenceLabel.setText(r.confidence.isEmpty() ? " " : r.confidence);
@@ -948,19 +858,14 @@ public class UrlChecker {
         detailsArea.setCaretPosition(0);
     }
 
-    /**
-     * For "unsure" verdicts, ask where the link came from.
-     * Email/text: mark unsafe, with no network contact. Elsewhere: run the redirect
-     * check automatically.
-     */
     private void askSource(Result r) {
         bringToFront();
-        String[] options = { "Email or text message", "Somewhere else" };
+        String[] options = {"Email or text message", "Somewhere else"};
         int choice = JOptionPane.showOptionDialog(
                 frame,
                 "The AI couldn't decide on this link.\nWhere did you get it?\n\n"
-                        + "If you choose \"Somewhere else\", this app will connect to the link from this\n"
-                        + "computer to read its redirects, so the site's owner can see your IP address.",
+                + "If you choose \"Somewhere else\", this app will connect to the link from this\n"
+                + "computer to read its redirects, so the site's owner can see your IP address.",
                 "Where did this link come from?",
                 JOptionPane.DEFAULT_OPTION,
                 JOptionPane.QUESTION_MESSAGE,
@@ -984,10 +889,6 @@ public class UrlChecker {
         }
     }
 
-    /**
-     * Redirect check from this computer, then a re-judgment. If still unsure,
-     * offers the urlscan.io scan.
-     */
     private void runHeaderCheck(Result original) {
         final String url = lastUrl;
         verdictLabel.setForeground(Color.GRAY);
@@ -1016,10 +917,11 @@ public class UrlChecker {
                 try {
                     Result r = get();
                     displayResult(r);
-                    if (r.verdict.equals("unsure"))
+                    if (r.verdict.equals("unsure")) {
                         askScan(r);
-                    else
+                    } else {
                         finish(r);
+                    }
                 } catch (ExecutionException e) {
                     original.reasoning = "Redirect check unavailable: " + e.getCause().getMessage()
                             + "\n\n" + original.reasoning;
@@ -1033,31 +935,24 @@ public class UrlChecker {
         }.execute();
     }
 
-    /**
-     * Still unsure after the redirect check: ask before sending the link to
-     * urlscan.io.
-     */
     private void askScan(Result r) {
         bringToFront();
         int pick = JOptionPane.showConfirmDialog(
                 frame,
                 "The redirect check wasn't enough to decide.\n\n"
-                        + "Scan this link with urlscan.io? The link is sent to urlscan.io, which visits it\n"
-                        + "from its own servers (not your computer) and keeps the scan non-public.\n"
-                        + "The scan can take a minute or two.",
+                + "Scan this link with urlscan.io? The link is sent to urlscan.io, which visits it\n"
+                + "from its own servers (not your computer) and keeps the scan non-public.\n"
+                + "The scan can take a minute or two.",
                 "Scan with urlscan.io?",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.QUESTION_MESSAGE);
-        if (pick == JOptionPane.YES_OPTION)
+        if (pick == JOptionPane.YES_OPTION) {
             runScan(r);
-        else
-            finish(r); // No or a closed dialog: leave the "Unsure" result showing.
+        } else {
+            finish(r);
+        }
     }
 
-    /**
-     * urlscan.io scan. If it fails, the earlier assessment stays on screen with the
-     * reason.
-     */
     private void runScan(Result before) {
         final String url = lastUrl;
         verdictLabel.setForeground(Color.GRAY);
@@ -1093,8 +988,9 @@ public class UrlChecker {
     }
 
     private void startCheck(String rawUrl) {
-        if (busy)
+        if (busy) {
             return;
+        }
         currentUrlLabel.setText(clean(rawUrl, 120));
         currentUrlLabel.setToolTipText(clean(rawUrl, 2000));
         String url;
@@ -1124,10 +1020,11 @@ public class UrlChecker {
                 try {
                     Result r = get();
                     displayResult(r);
-                    if (r.verdict.equals("unsure"))
+                    if (r.verdict.equals("unsure")) {
                         askSource(r);
-                    else
+                    } else {
                         finish(r);
+                    }
                 } catch (ExecutionException e) {
                     showMessage("Something went wrong:\n" + e.getCause().getMessage());
                     finish(errorResult("Something went wrong: " + e.getCause().getMessage()));
@@ -1148,7 +1045,7 @@ public class UrlChecker {
             UrlChecker app = new UrlChecker();
             app.buildAndShow();
             if (AppSettings.get("GROQ_API_KEY") == null) {
-                SetupDialog.show(app.frame, true); // first launch: ask for the key before taking any links
+                SetupDialog.show(app.frame, true);
             }
             try {
                 startBrowserListener(app);
