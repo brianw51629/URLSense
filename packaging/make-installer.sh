@@ -1,3 +1,6 @@
+#!/usr/bin/env bash
+# Turns the built app and the extension into one double-click installer: dist/URLSense-Installer.pkg
+# Called by package.sh on a Mac. Usage: packaging/make-installer.sh path/to/URLSense.app
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,11 +19,28 @@ cp -R browser-extension "$STAGE/Applications/URLSense/Chrome Extension"
 cp "packaging/Uninstall URLSense.command" "$STAGE/Applications/URLSense/"
 chmod +x "$STAGE/Applications/URLSense/Uninstall URLSense.command"
 
-pkgbuild --analyze --root "$STAGE" dist/component.plist >/dev/null
-COUNT=$(grep -c "<key>RootRelativeBundlePath</key>" dist/component.plist || true)
-for ((i = 0; i < COUNT; i++)); do
-  /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" dist/component.plist
-done
+# By default the installer "updates" a copy of the app it finds anywhere on the Mac (such as the one in
+# dist/) instead of installing to Applications. This list says: always install to the place we chose.
+cat > dist/component.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<array>
+  <dict>
+    <key>RootRelativeBundlePath</key>
+    <string>Applications/URLSense/URLSense.app</string>
+    <key>BundleIsRelocatable</key>
+    <false/>
+    <key>BundleHasStrictIdentifier</key>
+    <false/>
+    <key>BundleIsVersionChecked</key>
+    <false/>
+    <key>BundleOverwriteAction</key>
+    <string>upgrade</string>
+  </dict>
+</array>
+</plist>
+PLIST
 
 chmod +x packaging/installer/scripts/postinstall
 pkgbuild --root "$STAGE" \
